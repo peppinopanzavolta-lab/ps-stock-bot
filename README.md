@@ -1,10 +1,10 @@
 # PlayStation 5 Slim Italia Stock Bot
 
-Monitora in tempo reale su **PlayStation Italia** le 6 varianti di **PS5 Slim** (Disco e Digital, nuove e ricondizionate certificate) definite in `products.json`, leggendo direttamente lo stato `GameCTA` del pulsante d'acquisto e il prezzo live.
+Monitora in tempo reale **PlayStation Italia**, **Euronics**, **MediaWorld**, **Unieuro** e **Amazon.it** per le **PS5 Slim** (Disco e Digital) definite in `products.json`, con filtro anti-bagarini su venditori terzi e cadenza di 5s/6s su PlayStation Italia e 30s sui retailer.
 
 Quando una console torna disponibile invia:
-- **Notifica Telegram** con prezzo e link diretto alla pagina PlayStation Italia.
-- **Notifica desktop GNOME** urgente con pulsante **Apri su PlayStation** (apre subito il browser al clic).
+- **Notifica Telegram** con negozio, prezzo e link diretto alla pagina prodotto.
+- **Notifica desktop GNOME** urgente con pulsante **Apri negozio** (apre subito il browser al clic).
 
 ## Configurazione locale (PC acceso, ogni 5s)
 

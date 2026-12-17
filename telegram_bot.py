@@ -95,8 +95,229 @@ def _extract_price_from_cta(cta_entry: dict, price_or_text: object) -> str | Non
     return None
 
 
-def extract_product_status(html: str) -> tuple[str, str | None]:
+def _parse_eur_price(raw: object) -> float | None:
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.replace("€", "").strip()
+    if "," in cleaned and "." in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "," in cleaned:
+        cleaned = cleaned.replace(",", ".")
+    match = re.search(r"\d+(?:\.\d+)?", cleaned)
+    return float(match.group(0)) if match else None
+
+
+def _format_eur_price(raw: object) -> str | None:
+    if isinstance(raw, str) and "€" in raw:
+        return re.sub(r"\s+", " ", raw).strip()
+    val = _parse_eur_price(raw)
+    if val is None:
+        return None
+    return f"€{val:.2f}".replace(".", ",")
+
+
+def _walk_products(node: object):
+    if isinstance(node, list):
+        for elem in node:
+            yield from _walk_products(elem)
+    elif isinstance(node, dict):
+        node_type = node.get("@type")
+        if node_type == "Product" or (isinstance(node_type, list) and "Product" in node_type):
+            yield node
+        for key in ("@graph", "object", "mainEntity", "item"):
+            if key in node:
+                yield from _walk_products(node[key])
+
+
+def _iter_jsonld_products(html: str):
+    for match in re.finditer(
+        r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html,
+        re.DOTALL | re.IGNORECASE,
+    ):
+        raw_json = match.group(1).strip()
+        if not raw_json:
+            continue
+        try:
+            payload = json.loads(raw_json)
+        except json.JSONDecodeError:
+            continue
+        yield from _walk_products(payload)
+
+
+def _extract_euronics(html: str, *, max_price: float | None = None) -> tuple[str, str | None]:
+    saw_out = False
+    for prod in _iter_jsonld_products(html):
+        offers = prod.get("offers")
+        offer_list = offers if isinstance(offers, list) else ([offers] if isinstance(offers, dict) else [])
+        for offer in offer_list:
+            if not isinstance(offer, dict):
+                continue
+            avail = str(offer.get("availability") or "").lower()
+            if avail.endswith("instock"):
+                price_num = _parse_eur_price(offer.get("price"))
+                if max_price is not None and price_num is not None and price_num > max_price:
+                    saw_out = True
+                    continue
+                return "available", _format_eur_price(offer.get("price"))
+            if avail.endswith("outofstock"):
+                saw_out = True
+    if saw_out:
+        return "unavailable", None
+    return "unknown", None
+
+
+def _extract_mediaworld(html: str, *, max_price: float | None = None) -> tuple[str, str | None]:
+    is_mp_offer = '"onlineStatus":"MP_OFFER"' in html
+    saw_product = False
+    for prod in _iter_jsonld_products(html):
+        saw_product = True
+        offers = prod.get("offers")
+        offer_list = offers if isinstance(offers, list) else ([offers] if isinstance(offers, dict) else [])
+        for offer in offer_list:
+            if not isinstance(offer, dict):
+                continue
+            avail = str(offer.get("availability") or "").lower()
+            if not avail.endswith("instock"):
+                continue
+            seller = offer.get("seller")
+            seller_name = (
+                str(seller.get("name") or "")
+                if isinstance(seller, dict)
+                else str(seller or "")
+            )
+            is_mw_seller = "mediaworld" in seller_name.lower()
+            if seller_name and not is_mw_seller:
+                continue
+            if not seller_name and is_mp_offer:
+                continue
+            price_num = _parse_eur_price(offer.get("price"))
+            if max_price is not None and price_num is not None and price_num > max_price:
+                continue
+            return "available", _format_eur_price(offer.get("price"))
+    if saw_product:
+        return "unavailable", None
+    return "unknown", None
+
+
+def _extract_unieuro(html: str, *, max_price: float | None = None) -> tuple[str, str | None]:
+    match = re.search(
+        r'"stock"\s*:\s*\{\s*"stockLevel"\s*:\s*(\d+)\s*,\s*"stockLevelStatus"\s*:\s*"([^"]+)"',
+        html,
+    )
+    if match:
+        level = int(match.group(1))
+        status_str = match.group(2).lower()
+        if status_str in {"instock", "lowstock"} or level > 0:
+            price_str: str | None = None
+            for pm in re.finditer(
+                r'"(?:basePrice|price)"\s*:\s*\{[^{}]*"formattedValue"\s*:\s*"([^"]*€[^"]*)"',
+                html,
+            ):
+                val = _parse_eur_price(pm.group(1))
+                if val is not None and val >= 200:
+                    price_str = _format_eur_price(pm.group(1))
+                    break
+            price_num = _parse_eur_price(price_str)
+            if max_price is not None and price_num is not None and price_num > max_price:
+                return "unavailable", None
+            return "available", price_str
+        if status_str == "outofstock" or level == 0:
+            return "unavailable", None
+    return _extract_euronics(html, max_price=max_price)
+
+
+def _extract_amazon(html: str, *, max_price: float | None = None) -> tuple[str, str | None]:
+    lowered = html.lower()
+    if any(
+        marker in lowered
+        for marker in (
+            "api-services-support@amazon.com",
+            "inserisci i caratteri",
+            "type the characters you see",
+        )
+    ):
+        return "unknown", None
+
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.find(id="outOfStock") is not None or soup.find(id="add-to-cart-button") is None:
+        return "unavailable", None
+
+    price_el = soup.select_one(
+        "#corePrice_feature_div .a-offscreen, "
+        "#corePriceDisplay_desktop_feature_div .a-offscreen, "
+        "#priceblock_ourprice"
+    )
+    price_text = price_el.get_text(strip=True) if price_el else None
+    price_num = _parse_eur_price(price_text)
+
+    merchant_el = soup.find(id="merchantInfoFeature_feature_div") or soup.find(id="tabular-buybox")
+    merchant_text = " ".join(merchant_el.stripped_strings).lower() if merchant_el else ""
+    is_amazon_merchant = "amazon" in merchant_text
+
+    if max_price is not None and price_num is not None and price_num > max_price and not is_amazon_merchant:
+        return "unavailable", None
+
+    return "available", (_format_eur_price(price_text) if price_text else None)
+
+
+def _status_from_gamecta_payload(payload: object) -> tuple[str, str | None] | None:
+    if not (isinstance(payload, dict) and isinstance(payload.get("cache"), dict)):
+        return None
+    for key, entry in payload["cache"].items():
+        if not isinstance(entry, dict):
+            continue
+        if not (key.startswith("GameCTA:") or entry.get("__typename") == "GameCTA"):
+            continue
+        cta_type = str(entry.get("type") or "").upper()
+        action = entry.get("action") if isinstance(entry.get("action"), dict) else {}
+        action_type = str(action.get("type") or "").upper()
+        local = entry.get("local") if isinstance(entry.get("local"), dict) else {}
+        hide_cta = bool(local.get("hideCta"))
+        price_or_text = local.get("priceOrText")
+
+        if (
+            cta_type in {"ADD_TO_CART", "BUY_NOW", "PREORDER"}
+            or action_type in {"ADD_TO_CART", "BUY_NOW"}
+            or (local.get("ctaType") == "purchase" and not hide_cta)
+        ):
+            return "available", _extract_price_from_cta(entry, price_or_text)
+
+        if (
+            cta_type == "UNAVAILABLE"
+            or action_type == "OPEN_ERROR_DIALOG"
+            or hide_cta
+            or price_or_text == "msgid_not_available_purchase"
+        ):
+            return "unavailable", None
+    return None
+
+
+def _extract_playstation(html: str) -> tuple[str, str | None]:
     """Extract PlayStation availability and price from the GameCTA block."""
+    cta_match = re.search(r'<div[^>]*data-mfe-name=["\']ctaWithPrice["\']', html)
+    if cta_match:
+        window = html[max(0, cta_match.start() - 32768) : cta_match.start()]
+        last_close = window.rfind("</script>")
+        if last_close != -1 and not window[last_close + 9 :].strip():
+            last_open = window.rfind("<script", 0, last_close)
+            if last_open != -1:
+                tag_end = window.find(">", last_open)
+                if tag_end != -1:
+                    raw_json = window[tag_end + 1 : last_close].strip()
+                    if raw_json:
+                        try:
+                            parsed = _status_from_gamecta_payload(json.loads(raw_json))
+                            if parsed is not None:
+                                return parsed
+                        except json.JSONDecodeError:
+                            pass
+
     soup = BeautifulSoup(html, "html.parser")
     cta = soup.find(attrs={"data-mfe-name": "ctaWithPrice"})
 
@@ -104,36 +325,11 @@ def extract_product_status(html: str) -> tuple[str, str | None]:
         prev = cta.find_previous_sibling("script")
         if prev and prev.string:
             try:
-                payload = json.loads(prev.string)
+                parsed = _status_from_gamecta_payload(json.loads(prev.string))
+                if parsed is not None:
+                    return parsed
             except json.JSONDecodeError:
-                payload = None
-            if isinstance(payload, dict) and isinstance(payload.get("cache"), dict):
-                for key, entry in payload["cache"].items():
-                    if not isinstance(entry, dict):
-                        continue
-                    if not (key.startswith("GameCTA:") or entry.get("__typename") == "GameCTA"):
-                        continue
-                    cta_type = str(entry.get("type") or "").upper()
-                    action = entry.get("action") if isinstance(entry.get("action"), dict) else {}
-                    action_type = str(action.get("type") or "").upper()
-                    local = entry.get("local") if isinstance(entry.get("local"), dict) else {}
-                    hide_cta = bool(local.get("hideCta"))
-                    price_or_text = local.get("priceOrText")
-
-                    if (
-                        cta_type in {"ADD_TO_CART", "BUY_NOW", "PREORDER"}
-                        or action_type in {"ADD_TO_CART", "BUY_NOW"}
-                        or (local.get("ctaType") == "purchase" and not hide_cta)
-                    ):
-                        return "available", _extract_price_from_cta(entry, price_or_text)
-
-                    if (
-                        cta_type == "UNAVAILABLE"
-                        or action_type == "OPEN_ERROR_DIALOG"
-                        or hide_cta
-                        or price_or_text == "msgid_not_available_purchase"
-                    ):
-                        return "unavailable", None
+                pass
 
         cta_text = " ".join(cta.stripped_strings)
         if classify_status(cta_text) == "unavailable":
@@ -148,6 +344,25 @@ def extract_product_status(html: str) -> tuple[str, str | None]:
     return classify_status(clean_text), None
 
 
+def extract_product_status(
+    html: str,
+    url: str = "",
+    *,
+    max_price: float | None = None,
+) -> tuple[str, str | None]:
+    """Extract product availability and price based on retailer URL."""
+    lowered_url = url.lower()
+    if "euronics.it" in lowered_url:
+        return _extract_euronics(html, max_price=max_price)
+    if "mediaworld.it" in lowered_url:
+        return _extract_mediaworld(html, max_price=max_price)
+    if "unieuro.it" in lowered_url:
+        return _extract_unieuro(html, max_price=max_price)
+    if "amazon.it" in lowered_url:
+        return _extract_amazon(html, max_price=max_price)
+    return _extract_playstation(html)
+
+
 def load_env() -> None:
     env_path = Path(__file__).with_name(".env")
     if not env_path.exists():
@@ -160,10 +375,19 @@ def load_env() -> None:
         os.environ.setdefault(key.strip(), value.strip())
 
 
-def check_product(session: requests.Session, url: str) -> dict:
+def check_product(
+    session: requests.Session,
+    url: str,
+    *,
+    max_price: float | None = None,
+) -> dict:
     response = session.get(url, headers=DEFAULT_HEADERS, timeout=15)
     response.raise_for_status()
-    status, price = extract_product_status(response.text)
+    status, price = extract_product_status(
+        response.text,
+        response.url,
+        max_price=max_price,
+    )
     return {
         "status": status,
         "price": price,
@@ -292,7 +516,7 @@ def run_desktop_alert_worker(title: str, body: str, url: str) -> None:
                 "-i",
                 "dialog-information",
                 "-A",
-                "open=Apri su PlayStation",
+                "open=Apri negozio",
                 title,
                 body,
             ],
@@ -344,11 +568,16 @@ def save_state(path: Path, state: dict) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _format_telegram_restock(name: str, price: str | None, url: str) -> str:
-    lines = [f"🎮 RESTOCK PS5 ITALIA: {name}"]
+def _format_telegram_restock(
+    name: str,
+    price: str | None,
+    url: str,
+    store: str = "PlayStation Italia",
+) -> str:
+    lines = [f"🎮 RESTOCK ({store}): {name}"]
     if price:
         lines.append(f"💰 Prezzo: {price}")
-    lines.append(f"🛒 Apri su PlayStation:\n{url}")
+    lines.append(f"🛒 Apri pagina:\n{url}")
     return "\n".join(lines)
 
 
@@ -357,12 +586,13 @@ def _check_with_cache(
     product: dict,
     target_url: str,
 ) -> dict:
+    max_price = product.get("max_price")
     try:
-        return check_product(session, target_url)
+        return check_product(session, target_url, max_price=max_price)
     except requests.HTTPError as exc:
         status_code = exc.response.status_code if exc.response is not None else None
         if status_code in {404, 410} and target_url != product["url"]:
-            return check_product(session, product["url"])
+            return check_product(session, product["url"], max_price=max_price)
         raise
 
 
@@ -375,10 +605,22 @@ def monitor_once(
     session: requests.Session | None = None,
     resolved_urls: dict[str, str] | None = None,
     stats: dict | None = None,
+    last_checked: dict[str, float] | None = None,
 ) -> dict:
     raw_state = load_state(state_path)
     configured_names = {product["name"] for product in products}
     new_state = {name: value for name, value in raw_state.items() if name in configured_names}
+
+    now_mono = time.monotonic()
+    due_products = []
+    for product in products:
+        name = product["name"]
+        check_every = float(product.get("check_every") or 0)
+        if last_checked is not None and check_every > 0:
+            prev_ts = last_checked.get(name)
+            if prev_ts is not None and (now_mono - prev_ts) < check_every:
+                continue
+        due_products.append(product)
 
     owns_session = session is None
     active_session = session or requests.Session()
@@ -386,40 +628,44 @@ def monitor_once(
     if stats is not None:
         stats.setdefault("failures", 0)
         stats.setdefault("throttled", 0)
+        stats["checked"] = len(due_products)
 
     try:
-        max_workers = min(6, max(1, len(products)))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_map = {}
-            for product in products:
-                name = product["name"]
-                target_url = (
-                    resolved_urls.get(name, product["url"])
-                    if resolved_urls is not None
-                    else product["url"]
-                )
-                future_map[
-                    executor.submit(_check_with_cache, active_session, product, target_url)
-                ] = product
+        if due_products:
+            max_workers = min(8, max(1, len(due_products)))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_map = {}
+                for product in due_products:
+                    name = product["name"]
+                    if last_checked is not None:
+                        last_checked[name] = now_mono
+                    target_url = (
+                        resolved_urls.get(name, product["url"])
+                        if resolved_urls is not None
+                        else product["url"]
+                    )
+                    future_map[
+                        executor.submit(_check_with_cache, active_session, product, target_url)
+                    ] = product
 
-            for future in as_completed(future_map):
-                product = future_map[future]
-                name = product["name"]
-                try:
-                    result = future.result()
-                    results[name] = result
-                    if resolved_urls is not None:
-                        resolved_urls[name] = result["final_url"]
-                except requests.RequestException as exc:
-                    if stats is not None:
-                        stats["failures"] += 1
-                        if (
-                            isinstance(exc, requests.HTTPError)
-                            and exc.response is not None
-                            and exc.response.status_code in {429, 503}
-                        ):
-                            stats["throttled"] += 1
-                    print(f"[WARN] {name}: controllo fallito ({exc})", file=sys.stderr)
+                for future in as_completed(future_map):
+                    product = future_map[future]
+                    name = product["name"]
+                    try:
+                        result = future.result()
+                        results[name] = result
+                        if resolved_urls is not None:
+                            resolved_urls[name] = result["final_url"]
+                    except requests.RequestException as exc:
+                        if stats is not None:
+                            stats["failures"] += 1
+                            if (
+                                isinstance(exc, requests.HTTPError)
+                                and exc.response is not None
+                                and exc.response.status_code in {429, 503}
+                            ):
+                                stats["throttled"] += 1
+                        print(f"[WARN] {name}: controllo fallito ({exc})", file=sys.stderr)
     finally:
         if owns_session:
             active_session.close()
@@ -427,7 +673,7 @@ def monitor_once(
     telegram_ready = enable_telegram and is_telegram_configured()
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
-    for product in products:
+    for product in due_products:
         name = product["name"]
         result = results.get(name)
         if result is None:
@@ -436,22 +682,23 @@ def monitor_once(
         status = result["status"]
         price = result["price"]
         final_url = result["final_url"]
+        store = product.get("store") or "PlayStation Italia"
         previous = new_state.get(name)
         prev_status = previous.get("status") if isinstance(previous, dict) else previous
 
         if status == "available" and prev_status != "available":
             if telegram_ready:
                 try:
-                    send_telegram(_format_telegram_restock(name, price, final_url))
+                    send_telegram(_format_telegram_restock(name, price, final_url, store=store))
                 except requests.RequestException as exc:
                     print(f"[WARN] Invio Telegram fallito per {name}: {exc}", file=sys.stderr)
             if enable_desktop:
                 body = (
-                    f"Prezzo: {price}\nClicca 'Apri su PlayStation' per acquistare."
+                    f"Prezzo: {price}\nClicca 'Apri negozio' per acquistare."
                     if price
-                    else "Disponibile su PlayStation Italia! Clicca 'Apri su PlayStation'."
+                    else f"Disponibile su {store}! Clicca 'Apri negozio'."
                 )
-                send_desktop_notification(f"RESTOCK PS5: {name}", body, final_url)
+                send_desktop_notification(f"RESTOCK ({store}): {name}", body, final_url)
 
         new_state[name] = {
             "status": status,
@@ -534,6 +781,7 @@ def main() -> None:
     interval = max(5, raw_interval)
     deadline = (time.monotonic() + args.duration) if args.duration > 0 else None
     resolved_urls: dict[str, str] = {}
+    last_checked: dict[str, float] = {}
 
     with requests.Session() as session:
         while True:
@@ -547,14 +795,16 @@ def main() -> None:
                 session=session,
                 resolved_urls=resolved_urls,
                 stats=stats,
+                last_checked=last_checked,
             )
             if args.once:
                 break
             effective_interval = interval
-            if stats.get("throttled", 0) >= max(1, len(products) // 2):
+            checked_count = max(1, stats.get("checked", len(products)))
+            if stats.get("throttled", 0) >= max(1, checked_count // 2):
                 effective_interval = min(60, interval * 2)
                 print(
-                    f"[WARN] PlayStation ha risposto 429/503: rallento temporaneamente a {effective_interval}s",
+                    f"[WARN] Rate limit 429/503: rallento temporaneamente a {effective_interval}s",
                     file=sys.stderr,
                 )
             sleep_for = max(0.0, effective_interval - (time.monotonic() - cycle_start))

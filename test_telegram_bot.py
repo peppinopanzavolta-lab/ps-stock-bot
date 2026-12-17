@@ -13,15 +13,18 @@ from telegram_bot import (
 )
 
 
-def test_6_ps5_slim_products_configured():
+def test_14_italian_store_products_configured():
     products_path = Path(__file__).with_name("products.json")
     products = json.loads(products_path.read_text(encoding="utf-8"))
-    assert len(products) == 6
-    assert all("pdp-redirect" in product["url"] for product in products)
-    names = [product["name"] for product in products]
-    assert any("Disco" in name for name in names)
-    assert any("Digital" in name for name in names)
-    assert any("Ricondizionata" in name for name in names)
+    assert len(products) == 14
+    stores = {product.get("store") for product in products}
+    assert stores == {"PlayStation Italia", "Euronics", "MediaWorld", "Unieuro", "Amazon.it"}
+    ps_products = [p for p in products if p.get("store") == "PlayStation Italia"]
+    assert len(ps_products) == 6
+    assert all("pdp-redirect" in product["url"] for product in ps_products)
+    retailers = [p for p in products if p.get("store") != "PlayStation Italia"]
+    assert len(retailers) == 8
+    assert all(p.get("check_every") == 30 for p in retailers)
 
 
 def test_extract_product_status_available_ignores_i18n_script_strings():
@@ -146,7 +149,7 @@ def test_monitor_once_caches_redirect_url_and_recovers_on_404(tmp_path):
     resolved_urls: dict[str, str] = {}
     calls: list[str] = []
 
-    def fake_check(_session, url):
+    def fake_check(_session, url, **_kwargs):
         calls.append(url)
         if len(calls) == 1:
             return {"status": "unavailable", "price": None, "final_url": direct_url}
@@ -165,6 +168,88 @@ def test_monitor_once_caches_redirect_url_and_recovers_on_404(tmp_path):
 
     assert calls == [redirect_url, direct_url, direct_url, redirect_url]
     assert resolved_urls["PS5 Slim Digital"] == new_direct_url
+    assert resolved_urls["PS5 Slim Digital"] == new_direct_url
+
+
+def test_euronics_parser():
+    in_stock_html = """
+    <script type="application/ld+json">
+      {"@type":"Product","offers":{"@type":"Offer","price":"499.00","availability":"http://schema.org/InStock"}}
+    </script>
+    """
+    out_stock_html = """
+    <script type="application/ld+json">
+      {"@type":"Product","offers":{"@type":"Offer","price":"549.00","availability":"http://schema.org/OutOfStock"}}
+    </script>
+    """
+    assert extract_product_status(in_stock_html, "https://www.euronics.it/p.html") == ("available", "€499,00")
+    assert extract_product_status(out_stock_html, "https://www.euronics.it/p.html") == ("unavailable", None)
+
+
+def test_mediaworld_parser_blocks_third_party_scalpers():
+    scalper_html = """
+    <script>var state={"onlineStatus":"MP_OFFER"};</script>
+    <script type="application/ld+json">
+      {"@type":"Product","offers":{"@type":"Offer","price":1195.9,"availability":"https://schema.org/InStock","seller":{"@type":"Organization","name":"Acosolution"}}}
+    </script>
+    """
+    mw_direct_html = """
+    <script type="application/ld+json">
+      {"@type":"Product","offers":{"@type":"Offer","price":549.99,"availability":"https://schema.org/InStock","seller":{"@type":"Organization","name":"MediaWorld"}}}
+    </script>
+    """
+    assert extract_product_status(scalper_html, "https://www.mediaworld.it/it/product/p.html", max_price=720) == ("unavailable", None)
+    assert extract_product_status(mw_direct_html, "https://www.mediaworld.it/it/product/p.html", max_price=720) == ("available", "€549,99")
+
+
+def test_unieuro_parser():
+    out_html = '<script>{"stock":{"stockLevel":0,"stockLevelStatus":"outOfStock"}}</script>'
+    in_html = '<script>{"basePrice":{"formattedValue":"€ 549,99"},"stock":{"stockLevel":5,"stockLevelStatus":"inStock"}}</script>'
+    assert extract_product_status(out_html, "https://www.unieuro.it/online/p") == ("unavailable", None)
+    assert extract_product_status(in_html, "https://www.unieuro.it/online/p") == ("available", "€ 549,99")
+
+
+def test_amazon_parser():
+    oos_html = '<div id="outOfStock">Non disponibile</div>'
+    amz_html = """
+    <div id="corePrice_feature_div"><span class="a-offscreen">€549,99</span></div>
+    <div id="merchantInfoFeature_feature_div">Venduto e spedito da Amazon</div>
+    <input id="add-to-cart-button" type="submit"/>
+    """
+    scalper_html = """
+    <div id="corePrice_feature_div"><span class="a-offscreen">€999,00</span></div>
+    <div id="merchantInfoFeature_feature_div">Venduto da NegozioTerzo</div>
+    <input id="add-to-cart-button" type="submit"/>
+    """
+    captcha_html = "<html><body>Inserisci i caratteri che vedi qui sotto api-services-support@amazon.com</body></html>"
+    assert extract_product_status(oos_html, "https://www.amazon.it/dp/B0CLT54ZNZ", max_price=720) == ("unavailable", None)
+    assert extract_product_status(amz_html, "https://www.amazon.it/dp/B0CLT54ZNZ", max_price=720) == ("available", "€549,99")
+    assert extract_product_status(scalper_html, "https://www.amazon.it/dp/B0CLT54ZNZ", max_price=720) == ("unavailable", None)
+    assert extract_product_status(captcha_html, "https://www.amazon.it/dp/B0CLT54ZNZ", max_price=720) == ("unknown", None)
+
+
+def test_monitor_once_respects_check_every_throttling(tmp_path):
+    state_path = tmp_path / "state.json"
+    products = [
+        {"name": "PS5 Fast", "store": "PlayStation Italia", "url": "https://www.playstation.com/1"},
+        {"name": "Euronics Slow", "store": "Euronics", "check_every": 30, "url": "https://www.euronics.it/1"},
+    ]
+    last_checked: dict[str, float] = {}
+    checked_urls: list[str] = []
+
+    def fake_check(_session, url, **_kwargs):
+        checked_urls.append(url)
+        return {"status": "unavailable", "price": None, "final_url": url}
+
+    with patch("telegram_bot.check_product", side_effect=fake_check):
+        monitor_once(products, state_path, enable_telegram=False, last_checked=last_checked)
+        monitor_once(products, state_path, enable_telegram=False, last_checked=last_checked)
+
+    assert checked_urls == [
+        "https://www.playstation.com/1",
+        "https://www.euronics.it/1",
+        "https://www.playstation.com/1",
+    ]
 
 
 def test_live_in_stock_item_returns_available_with_price():

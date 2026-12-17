@@ -1,26 +1,84 @@
 [
   {
     "name": "PS5 Slim Disco (1 TB)",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE01929_59-PS5CONSOLEHB2OYE"
   },
   {
     "name": "PS5 Slim Disco",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE01835_51-PS5CONSOLEDECL5E"
   },
   {
     "name": "PS5 Slim Disco Ricondizionata Certificata",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE00233_59-PS5GRADEDCLIZSLE"
   },
   {
     "name": "PS5 Slim Digital (825 GB)",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE01916_79-PS5DIGITALKKBAEE"
   },
   {
     "name": "PS5 Slim Digital",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE01834_87-PS5DIGITAL3PVB7E"
   },
   {
     "name": "PS5 Slim Digital Ricondizionata Certificata",
+    "store": "PlayStation Italia",
     "url": "https://www.playstation.com/api/pdp-redirect/?locale=it-it&id=PSD001-PSDE00234_23-PS5GRADEDDMBTOTE"
+  },
+  {
+    "name": "Euronics - PS5 Slim Disco",
+    "store": "Euronics",
+    "check_every": 30,
+    "url": "https://www.euronics.it/gaming/playstation-5/console-ps5/sony-computer---console-playstation-5-%28model-group---slim%29/232012886.html"
+  },
+  {
+    "name": "Euronics - PS5 Slim Digital",
+    "store": "Euronics",
+    "check_every": 30,
+    "url": "https://www.euronics.it/gaming/playstation-5/console-ps5/sony-computer---playstation-5-digital-edition-%28model-group---slim%29/232012944.html"
+  },
+  {
+    "name": "MediaWorld - PS5 Slim Disco",
+    "store": "MediaWorld",
+    "check_every": 30,
+    "max_price": 720,
+    "url": "https://www.mediaworld.it/it/product/_sony-ps5-playstation-slim-bianco-134579763.html"
+  },
+  {
+    "name": "MediaWorld - PS5 Slim Digital",
+    "store": "MediaWorld",
+    "check_every": 30,
+    "max_price": 720,
+    "url": "https://www.mediaworld.it/it/product/_sony-playstation-5-digital-edition-nero-bianco-165421836.html"
+  },
+  {
+    "name": "Unieuro - PS5 Slim Disco",
+    "store": "Unieuro",
+    "check_every": 30,
+    "url": "https://www.unieuro.it/online/Console-Playstation-5/Console-PlayStation-5-edizione-gruppo-modello-slim-pidSON1000049741"
+  },
+  {
+    "name": "Unieuro - PS5 Slim Digital",
+    "store": "Unieuro",
+    "check_every": 30,
+    "url": "https://www.unieuro.it/online/Console-Playstation-5/Playstation-5-Slim-Digital-pidSON1000050120"
+  },
+  {
+    "name": "Amazon.it - PS5 Slim Disco",
+    "store": "Amazon.it",
+    "check_every": 30,
+    "max_price": 720,
+    "url": "https://www.amazon.it/dp/B0CLT54ZNZ"
+  },
+  {
+    "name": "Amazon.it - PS5 Slim Digital",
+    "store": "Amazon.it",
+    "check_every": 30,
+    "max_price": 720,
+    "url": "https://www.amazon.it/dp/B0CLTBHXWQ"
   }
 ]

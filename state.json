@@ -28,5 +28,45 @@
     "status": "unavailable",
     "price": null,
     "url": "https://www.playstation.com/it-it/ps5/certified-refurbished-ps5-slim-digital-edition/product/PSD001-PSDE00234_23-PS5GRADEDDMBTOTE/"
+  },
+  "Euronics - PS5 Slim Disco": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.euronics.it/gaming/playstation-5/console-ps5/sony-computer---console-playstation-5-%28model-group---slim%29/232012886.html"
+  },
+  "Euronics - PS5 Slim Digital": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.euronics.it/gaming/playstation-5/console-ps5/sony-computer---playstation-5-digital-edition-%28model-group---slim%29/232012944.html"
+  },
+  "MediaWorld - PS5 Slim Disco": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.mediaworld.it/it/product/_sony-ps5-playstation-slim-bianco-134579763.html"
+  },
+  "MediaWorld - PS5 Slim Digital": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.mediaworld.it/it/product/_sony-playstation-5-digital-edition-nero-bianco-165421836.html"
+  },
+  "Unieuro - PS5 Slim Disco": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.unieuro.it/online/Console-Playstation-5/Console-PlayStation-5-edizione-gruppo-modello---slim-pidSON1000049741"
+  },
+  "Unieuro - PS5 Slim Digital": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.unieuro.it/online/Console-Playstation-5/Playstation-5-Slim-Digital-pidSON1000050120"
+  },
+  "Amazon.it - PS5 Slim Disco": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.amazon.it/Playstation-Console-Edizione-Standard-Slim/dp/B0CLT54ZNZ"
+  },
+  "Amazon.it - PS5 Slim Digital": {
+    "status": "unavailable",
+    "price": null,
+    "url": "https://www.amazon.it/Playstation-Console-Edizione-Digital-Slim/dp/B0CLTBHXWQ"
   }
 }
