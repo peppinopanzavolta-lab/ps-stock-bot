@@ -27,7 +27,7 @@ systemctl --user status ps-stock-bot.service
 
 ## Copertura 24/7 a PC spento (GitHub Actions)
 
-Il workflow `.github/workflows/check-stock.yml` viene eseguito continuamente con cicli di 19 minuti e controlli ogni 6 secondi (`--duration 1140 --interval 6 --no-desktop`), schedulato ogni 5 minuti così il run successivo riparte subito appena termina quello in corso:
+Il workflow `.github/workflows/check-stock.yml` viene eseguito continuamente con cicli da 55 minuti e controlli ogni 5 secondi su PlayStation Italia (30s sui retailer) (`--duration 3300 --interval 5 --no-desktop`), con rilancio automatico immediato del turno successivo via `gh workflow run` e `cron` ogni 15 minuti come backup:
 
 1. Pusha le modifiche sul repository GitHub.
 2. In `Settings > Secrets and variables > Actions`, assicurati che siano presenti:

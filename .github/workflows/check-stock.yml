@@ -2,7 +2,7 @@ name: Check PlayStation stock and deals
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       test_telegram:
@@ -17,11 +17,12 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 62
 
     steps:
       - uses: actions/checkout@v4
@@ -44,10 +45,11 @@ jobs:
           if [ "${{ inputs.test_telegram }}" = "true" ]; then
             python telegram_bot.py --test-telegram
           else
-            python telegram_bot.py --duration 1140 --interval 6 --no-desktop
+            python telegram_bot.py --duration 3300 --interval 5 --no-desktop
           fi
 
       - name: Save state
+        if: always() && inputs.test_telegram != true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -55,3 +57,10 @@ jobs:
           git add -f state.json
           git diff --cached --quiet || git commit -m "Update PlayStation stock state"
           git push
+
+      - name: Queue next run immediately
+        if: always() && inputs.test_telegram != true
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run check-stock.yml --ref main
