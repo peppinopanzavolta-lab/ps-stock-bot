@@ -11,13 +11,17 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ps-stock-check
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
 
     steps:
       - uses: actions/checkout@v4
@@ -40,13 +44,14 @@ jobs:
           if [ "${{ inputs.test_telegram }}" = "true" ]; then
             python telegram_bot.py --test-telegram
           else
-            python telegram_bot.py --once
+            python telegram_bot.py --duration 260 --interval 20 --no-desktop
           fi
 
       - name: Save state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase origin main || true
           git add -f state.json
           git diff --cached --quiet || git commit -m "Update PlayStation stock state"
           git push
