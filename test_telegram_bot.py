@@ -1,10 +1,12 @@
 import json
 from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 import requests
 
 from telegram_bot import (
+    _run_handover_cmd,
     check_product,
     classify_status,
     extract_product_status,
@@ -250,6 +252,21 @@ def test_monitor_once_respects_check_every_throttling(tmp_path):
         "https://www.euronics.it/1",
         "https://www.playstation.com/1",
     ]
+
+
+def test_run_handover_cmd_handles_success_and_failure(capsys):
+    ok_res = subprocess.CompletedProcess(args=["gh"], returncode=0, stdout="", stderr="")
+    fail_res = subprocess.CompletedProcess(args=["gh"], returncode=1, stdout="", stderr="forbidden")
+
+    with patch("telegram_bot.subprocess.run", return_value=ok_res):
+        _run_handover_cmd("gh workflow run check-stock-b.yml --ref main")
+    captured = capsys.readouterr()
+    assert "Cambio turno avviato" in captured.out
+
+    with patch("telegram_bot.subprocess.run", return_value=fail_res):
+        _run_handover_cmd("gh workflow run check-stock-b.yml --ref main")
+    captured = capsys.readouterr()
+    assert "Cambio turno fallito" in captured.err
 
 
 def test_live_in_stock_item_returns_available_with_price():

@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from bs4 import BeautifulSoup
@@ -713,6 +715,24 @@ def monitor_once(
     return new_state
 
 
+def _run_handover_cmd(cmd: str) -> None:
+    try:
+        result = subprocess.run(
+            shlex.split(cmd),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        print(f"[WARN] Cambio turno fallito ({exc})", file=sys.stderr)
+        return
+    if result.returncode == 0:
+        print("[INFO] Cambio turno avviato.")
+    else:
+        detail = (result.stderr or result.stdout or "").strip()
+        print(f"[WARN] Cambio turno fallito ({result.returncode}): {detail}", file=sys.stderr)
+
+
 def main() -> None:
     load_env()
     parser = argparse.ArgumentParser(description="Notifica disponibilita PS5 Slim su PlayStation Italia")
@@ -738,6 +758,18 @@ def main() -> None:
         nargs=3,
         metavar=("TITLE", "BODY", "URL"),
         help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--handover-cmd",
+        type=str,
+        default=None,
+        help="Comando per avviare il turno successivo prima della scadenza",
+    )
+    parser.add_argument(
+        "--handover-lead",
+        type=float,
+        default=20.0,
+        help="Secondi prima della fine di --duration per avviare --handover-cmd",
     )
     args = parser.parse_args()
 
@@ -782,6 +814,8 @@ def main() -> None:
     deadline = (time.monotonic() + args.duration) if args.duration > 0 else None
     resolved_urls: dict[str, str] = {}
     last_checked: dict[str, float] = {}
+    handover_sent = False
+    handover_thread: threading.Thread | None = None
 
     with requests.Session() as session:
         while True:
@@ -810,9 +844,24 @@ def main() -> None:
             sleep_for = max(0.0, effective_interval - (time.monotonic() - cycle_start))
             if deadline is not None:
                 remaining = deadline - time.monotonic()
+                if (
+                    args.handover_cmd
+                    and not handover_sent
+                    and (remaining <= max(0.0, args.handover_lead) or sleep_for >= remaining)
+                ):
+                    handover_sent = True
+                    handover_thread = threading.Thread(
+                        target=_run_handover_cmd,
+                        args=(args.handover_cmd,),
+                        daemon=False,
+                    )
+                    handover_thread.start()
                 if remaining <= 0 or sleep_for >= remaining:
                     break
             time.sleep(sleep_for)
+
+    if handover_thread is not None:
+        handover_thread.join(timeout=20)
 
 
 if __name__ == "__main__":
