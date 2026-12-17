@@ -21,7 +21,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
           if [ "${{ inputs.test_telegram }}" = "true" ]; then
             python telegram_bot.py --test-telegram
           else
-            python telegram_bot.py --duration 260 --interval 20 --no-desktop
+            python telegram_bot.py --duration 1140 --interval 6 --no-desktop
           fi
 
       - name: Save state

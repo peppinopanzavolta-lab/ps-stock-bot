@@ -137,6 +137,36 @@ def test_monitor_once_notifies_only_on_transition_to_available(tmp_path, monkeyp
         assert mock_desktop.call_count == 1
 
 
+def test_monitor_once_caches_redirect_url_and_recovers_on_404(tmp_path):
+    state_path = tmp_path / "state.json"
+    redirect_url = "https://www.playstation.com/api/pdp-redirect/?id=1"
+    direct_url = "https://www.playstation.com/it-it/ps5/digital/"
+    new_direct_url = "https://www.playstation.com/it-it/ps5/digital-v2/"
+    products = [{"name": "PS5 Slim Digital", "url": redirect_url}]
+    resolved_urls: dict[str, str] = {}
+    calls: list[str] = []
+
+    def fake_check(_session, url):
+        calls.append(url)
+        if len(calls) == 1:
+            return {"status": "unavailable", "price": None, "final_url": direct_url}
+        if len(calls) == 2:
+            return {"status": "unavailable", "price": None, "final_url": direct_url}
+        if len(calls) == 3 and url == direct_url:
+            resp = requests.Response()
+            resp.status_code = 404
+            raise requests.HTTPError("404 Not Found", response=resp)
+        return {"status": "unavailable", "price": None, "final_url": new_direct_url}
+
+    with patch("telegram_bot.check_product", side_effect=fake_check):
+        monitor_once(products, state_path, enable_telegram=False, resolved_urls=resolved_urls)
+        monitor_once(products, state_path, enable_telegram=False, resolved_urls=resolved_urls)
+        monitor_once(products, state_path, enable_telegram=False, resolved_urls=resolved_urls)
+
+    assert calls == [redirect_url, direct_url, direct_url, redirect_url]
+    assert resolved_urls["PS5 Slim Digital"] == new_direct_url
+
+
 def test_live_in_stock_item_returns_available_with_price():
     with requests.Session() as session:
         result = check_product(

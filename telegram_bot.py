@@ -352,6 +352,20 @@ def _format_telegram_restock(name: str, price: str | None, url: str) -> str:
     return "\n".join(lines)
 
 
+def _check_with_cache(
+    session: requests.Session,
+    product: dict,
+    target_url: str,
+) -> dict:
+    try:
+        return check_product(session, target_url)
+    except requests.HTTPError as exc:
+        status_code = exc.response.status_code if exc.response is not None else None
+        if status_code in {404, 410} and target_url != product["url"]:
+            return check_product(session, product["url"])
+        raise
+
+
 def monitor_once(
     products: list[dict],
     state_path: Path,
@@ -359,6 +373,8 @@ def monitor_once(
     enable_telegram: bool = True,
     enable_desktop: bool = False,
     session: requests.Session | None = None,
+    resolved_urls: dict[str, str] | None = None,
+    stats: dict | None = None,
 ) -> dict:
     raw_state = load_state(state_path)
     configured_names = {product["name"] for product in products}
@@ -367,20 +383,42 @@ def monitor_once(
     owns_session = session is None
     active_session = session or requests.Session()
     results: dict[str, dict] = {}
+    if stats is not None:
+        stats.setdefault("failures", 0)
+        stats.setdefault("throttled", 0)
 
     try:
         max_workers = min(6, max(1, len(products)))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_map = {
-                executor.submit(check_product, active_session, product["url"]): product
-                for product in products
-            }
+            future_map = {}
+            for product in products:
+                name = product["name"]
+                target_url = (
+                    resolved_urls.get(name, product["url"])
+                    if resolved_urls is not None
+                    else product["url"]
+                )
+                future_map[
+                    executor.submit(_check_with_cache, active_session, product, target_url)
+                ] = product
+
             for future in as_completed(future_map):
                 product = future_map[future]
                 name = product["name"]
                 try:
-                    results[name] = future.result()
+                    result = future.result()
+                    results[name] = result
+                    if resolved_urls is not None:
+                        resolved_urls[name] = result["final_url"]
                 except requests.RequestException as exc:
+                    if stats is not None:
+                        stats["failures"] += 1
+                        if (
+                            isinstance(exc, requests.HTTPError)
+                            and exc.response is not None
+                            and exc.response.status_code in {429, 503}
+                        ):
+                            stats["throttled"] += 1
                     print(f"[WARN] {name}: controllo fallito ({exc})", file=sys.stderr)
     finally:
         if owns_session:
@@ -433,7 +471,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Notifica disponibilita PS5 Slim su PlayStation Italia")
     parser.add_argument("--once", action="store_true", help="Effettua un solo controllo")
     parser.add_argument("--duration", type=float, default=0.0, help="Durata massima polling in secondi (0 = infinito)")
-    parser.add_argument("--interval", type=int, default=None, help="Intervallo tra controlli in secondi (min 10)")
+    parser.add_argument("--interval", type=int, default=None, help="Intervallo tra controlli in secondi (min 5)")
     parser.add_argument(
         "--desktop",
         action=argparse.BooleanOptionalAction,
@@ -492,23 +530,34 @@ def main() -> None:
     if not state_path.is_absolute():
         state_path = Path(__file__).with_name(os.fspath(state_path))
 
-    raw_interval = args.interval if args.interval is not None else int(os.environ.get("POLL_INTERVAL_SECONDS", "15"))
-    interval = max(10, raw_interval)
+    raw_interval = args.interval if args.interval is not None else int(os.environ.get("POLL_INTERVAL_SECONDS", "5"))
+    interval = max(5, raw_interval)
     deadline = (time.monotonic() + args.duration) if args.duration > 0 else None
+    resolved_urls: dict[str, str] = {}
 
     with requests.Session() as session:
         while True:
             cycle_start = time.monotonic()
+            stats: dict[str, int] = {}
             monitor_once(
                 products,
                 state_path,
                 enable_telegram=args.telegram,
                 enable_desktop=args.desktop,
                 session=session,
+                resolved_urls=resolved_urls,
+                stats=stats,
             )
             if args.once:
                 break
-            sleep_for = max(0.0, interval - (time.monotonic() - cycle_start))
+            effective_interval = interval
+            if stats.get("throttled", 0) >= max(1, len(products) // 2):
+                effective_interval = min(60, interval * 2)
+                print(
+                    f"[WARN] PlayStation ha risposto 429/503: rallento temporaneamente a {effective_interval}s",
+                    file=sys.stderr,
+                )
+            sleep_for = max(0.0, effective_interval - (time.monotonic() - cycle_start))
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or sleep_for >= remaining:

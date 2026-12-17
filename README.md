@@ -6,7 +6,7 @@ Quando una console torna disponibile invia:
 - **Notifica Telegram** con prezzo e link diretto alla pagina PlayStation Italia.
 - **Notifica desktop GNOME** urgente con pulsante **Apri su PlayStation** (apre subito il browser al clic).
 
-## Configurazione locale (PC acceso, ogni 15s)
+## Configurazione locale (PC acceso, ogni 5s)
 
 1. Crea il bot con `@BotFather` su Telegram e copia il token.
 2. Ottieni il tuo chat ID con `@userinfobot`.
@@ -27,7 +27,7 @@ systemctl --user status ps-stock-bot.service
 
 ## Copertura 24/7 a PC spento (GitHub Actions)
 
-Il workflow `.github/workflows/check-stock.yml` viene eseguito ogni 5 minuti ed effettua un polling continuo ogni 20 secondi per ~4 minuti e 20 secondi (`--duration 260 --interval 20 --no-desktop`):
+Il workflow `.github/workflows/check-stock.yml` viene eseguito continuamente con cicli di 19 minuti e controlli ogni 6 secondi (`--duration 1140 --interval 6 --no-desktop`), schedulato ogni 5 minuti così il run successivo riparte subito appena termina quello in corso:
 
 1. Pusha le modifiche sul repository GitHub.
 2. In `Settings > Secrets and variables > Actions`, assicurati che siano presenti:
